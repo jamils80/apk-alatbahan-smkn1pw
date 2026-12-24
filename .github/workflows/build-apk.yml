@@ -385,7 +385,7 @@ jobs:
           mkdir -p app/src/main/res/drawable-nodpi
           cp /tmp/logo_work/logo_sekolah.png app/src/main/res/drawable-nodpi/logo_sekolah.png
           APP_ID="id.sch.smkn1purwoasri.alatbahan" \
-          APP_NAME="Alat & Bahan" \
+          APP_NAME="Alat &amp; Bahan" \
           TARGET_URL="https://jamils80.github.io/alatbahanpraktek-smkn1pwa/" \
           ACCENT_COLOR="#0D6EFD" \
           python3 -c 'import os; exec(os.environ["PROJECT_SCRIPT"])'
@@ -397,7 +397,7 @@ jobs:
           mkdir -p app/src/main/res/drawable-nodpi
           cp /tmp/logo_work/logo_sekolah.png app/src/main/res/drawable-nodpi/logo_sekolah.png
           APP_ID="id.sch.smkn1purwoasri.alatbahan.admin" \
-          APP_NAME="Admin Alat & Bahan" \
+          APP_NAME="Admin Alat &amp; Bahan" \
           TARGET_URL="https://jamils80.github.io/alatbahanpraktek-smkn1pwa/admin.html" \
           ACCENT_COLOR="#198754" \
           python3 -c 'import os; exec(os.environ["PROJECT_SCRIPT"])'
