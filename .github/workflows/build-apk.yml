@@ -1,0 +1,411 @@
+name: Build APK Alat & Bahan Praktek (User + Admin)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-apks:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Unduh & Validasi Logo SMK dari Google Drive
+        run: |
+          mkdir -p /tmp/logo_work
+          DRIVE_ID="1KZZymSyz_c9hLLoV2Rcx5_VrabMre6Db"
+          curl -fL -A "Mozilla/5.0" "https://drive.usercontent.google.com/download?id=${DRIVE_ID}&export=download&confirm=t" -o /tmp/logo_work/raw_logo || true
+          if ! file /tmp/logo_work/raw_logo | grep -qiE "image|PNG|JPEG"; then
+            curl -fL -A "Mozilla/5.0" "https://drive.google.com/uc?export=download&id=${DRIVE_ID}" -o /tmp/logo_work/raw_logo || true
+          fi
+          pip install -q pillow
+          python3 -c '
+          import os
+          from PIL import Image
+          path = "/tmp/logo_work/raw_logo"
+          if os.path.isfile(path) and os.path.getsize(path) > 500:
+              img = Image.open(path).convert("RGBA").resize((256, 256), Image.Resampling.LANCZOS)
+              img.save("/tmp/logo_work/logo_sekolah.png", "PNG")
+              print("BERHASIL memproses logo sekolah.")
+          else:
+              raise RuntimeError("Logo gagal diunduh dari Google Drive!")
+          '
+
+      - name: Siapkan Template Proyek Android WebView
+        env:
+          PROJECT_SCRIPT: |
+            import os, pathlib, textwrap
+
+            app_id = os.environ["APP_ID"]
+            app_name = os.environ["APP_NAME"]
+            target_url = os.environ["TARGET_URL"]
+            accent_color = os.environ["ACCENT_COLOR"]
+            pkg_path = app_id.replace(".", "/")
+
+            files = {
+                "app/src/main/res/drawable/bg_alat_bahan.xml": f"""
+                <?xml version="1.0" encoding="utf-8"?>
+                <vector xmlns:android="http://schemas.android.com/apk/res/android"
+                    android:width="108dp"
+                    android:height="108dp"
+                    android:viewportWidth="108"
+                    android:viewportHeight="108">
+                    <!-- Latar belakang utama -->
+                    <path android:fillColor="{accent_color}" android:pathData="M24,0 L84,0 Q108,0 108,24 L108,84 Q108,108 84,108 L24,108 Q0,108 0,84 L0,24 Q0,0 24,0 Z" />
+                    <!-- Kotak bingkai peralatan praktek -->
+                    <path android:fillColor="#FFFFFF" android:fillAlpha="0.16" android:strokeColor="#FACC15" android:strokeWidth="3.5" android:pathData="M16,22 L92,22 Q98,22 98,28 L98,84 Q98,90 92,90 L16,90 Q10,90 10,84 L10,28 Q10,22 16,22 Z" />
+                    <!-- Gagang kotak alat (toolbox handle) -->
+                    <path android:fillColor="none" android:strokeColor="#FACC15" android:strokeWidth="4" android:pathData="M38,22 L38,14 Q38,10 42,10 L66,10 Q70,10 70,14 L70,22" />
+                    <!-- Aksen baut / gear kecil di sudut -->
+                    <path android:fillColor="#FACC15" android:pathData="M86,32 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+                    <path android:fillColor="#FACC15" android:pathData="M22,32 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+                </vector>
+                """,
+                "app/src/main/res/drawable/ic_launcher.xml": """
+                <?xml version="1.0" encoding="utf-8"?>
+                <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+                    <item android:drawable="@drawable/bg_alat_bahan" />
+                    <item android:top="30dp" android:bottom="24dp" android:left="27dp" android:right="27dp">
+                        <bitmap android:gravity="fill" android:src="@drawable/logo_sekolah" />
+                    </item>
+                </layer-list>
+                """,
+                "app/src/main/res/values/strings.xml": f"""
+                <resources>
+                    <string name="app_name">{app_name}</string>
+                </resources>
+                """,
+                "app/src/main/AndroidManifest.xml": """
+                <?xml version="1.0" encoding="utf-8"?>
+                <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                    <uses-permission android:name="android.permission.INTERNET" />
+                    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+                    <application
+                        android:allowBackup="true"
+                        android:icon="@drawable/ic_launcher"
+                        android:label="@string/app_name"
+                        android:roundIcon="@drawable/ic_launcher"
+                        android:supportsRtl="true"
+                        android:usesCleartextTraffic="true"
+                        android:theme="@style/Theme.AppCompat.Light.NoActionBar">
+                        <activity
+                            android:name=".MainActivity"
+                            android:exported="true"
+                            android:configChanges="orientation|screenSize|keyboardHidden">
+                            <intent-filter>
+                                <action android:name="android.intent.action.MAIN" />
+                                <category android:name="android.intent.category.LAUNCHER" />
+                            </intent-filter>
+                        </activity>
+                    </application>
+                </manifest>
+                """,
+                f"app/src/main/java/{pkg_path}/MainActivity.java": f"""
+                package {app_id};
+
+                import android.annotation.SuppressLint;
+                import android.app.Dialog;
+                import android.app.DownloadManager;
+                import android.content.Intent;
+                import android.net.Uri;
+                import android.os.Bundle;
+                import android.os.Environment;
+                import android.os.Message;
+                import android.webkit.CookieManager;
+                import android.webkit.URLUtil;
+                import android.webkit.ValueCallback;
+                import android.webkit.WebChromeClient;
+                import android.webkit.WebResourceRequest;
+                import android.webkit.WebSettings;
+                import android.webkit.WebView;
+                import android.webkit.WebViewClient;
+                import android.widget.Toast;
+                import androidx.activity.OnBackPressedCallback;
+                import androidx.activity.result.ActivityResultLauncher;
+                import androidx.activity.result.contract.ActivityResultContracts;
+                import androidx.appcompat.app.AppCompatActivity;
+
+                public class MainActivity extends AppCompatActivity {{
+                    private static final String TARGET_URL = "{target_url}";
+                    private WebView webView;
+                    private long backPressedTime = 0;
+                    private ValueCallback<Uri[]> fileUploadCallback;
+
+                    private final ActivityResultLauncher<Intent> filePickerLauncher =
+                        registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {{
+                            if (fileUploadCallback == null) return;
+                            Uri[] results = null;
+                            if (result.getResultCode() == RESULT_OK && result.getData() != null) {{
+                                String dataString = result.getData().getDataString();
+                                if (dataString != null) {{
+                                    results = new Uri[]{{Uri.parse(dataString)}};
+                                }}
+                            }}
+                            fileUploadCallback.onReceiveValue(results);
+                            fileUploadCallback = null;
+                        }});
+
+                    @SuppressLint("SetJavaScriptEnabled")
+                    @Override
+                    protected void onCreate(Bundle savedInstanceState) {{
+                        super.onCreate(savedInstanceState);
+
+                        webView = new WebView(this);
+                        setContentView(webView);
+
+                        WebSettings settings = webView.getSettings();
+                        settings.setJavaScriptEnabled(true);
+                        settings.setDomStorageEnabled(true);
+                        settings.setDatabaseEnabled(true);
+                        settings.setAllowFileAccess(true);
+                        settings.setMediaPlaybackRequiresUserGesture(false);
+                        settings.setLoadWithOverviewMode(true);
+                        settings.setUseWideViewPort(true);
+                        settings.setSupportMultipleWindows(true);
+                        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+                        settings.setUserAgentString(settings.getUserAgentString().replace("; wv", ""));
+
+                        CookieManager cookieManager = CookieManager.getInstance();
+                        cookieManager.setAcceptCookie(true);
+                        cookieManager.setAcceptThirdPartyCookies(webView, true);
+
+                        webView.setWebViewClient(new WebViewClient() {{
+                            @Override
+                            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {{
+                                String url = request.getUrl().toString();
+                                if (url.contains("docs.google.com/spreadsheets") || url.contains("drive.google.com") || (!url.startsWith("http://") && !url.startsWith("https://"))) {{
+                                    try {{
+                                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                                    }} catch (Exception e) {{
+                                        Toast.makeText(MainActivity.this, "Tidak ada aplikasi untuk membuka tautan ini", Toast.LENGTH_SHORT).show();
+                                    }}
+                                    return true;
+                                }}
+                                view.loadUrl(url);
+                                return true;
+                            }}
+                        }});
+
+                        webView.setWebChromeClient(new WebChromeClient() {{
+                            @Override
+                            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {{
+                                if (fileUploadCallback != null) {{
+                                    fileUploadCallback.onReceiveValue(null);
+                                }}
+                                fileUploadCallback = filePathCallback;
+                                Intent intent = fileChooserParams.createIntent();
+                                try {{
+                                    filePickerLauncher.launch(intent);
+                                }} catch (Exception e) {{
+                                    fileUploadCallback = null;
+                                    return false;
+                                }}
+                                return true;
+                            }}
+
+                            @Override
+                            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {{
+                                WebView popupWebView = new WebView(MainActivity.this);
+                                WebSettings popupSettings = popupWebView.getSettings();
+                                popupSettings.setJavaScriptEnabled(true);
+                                popupSettings.setDomStorageEnabled(true);
+                                popupSettings.setDatabaseEnabled(true);
+                                popupSettings.setJavaScriptCanOpenWindowsAutomatically(true);
+                                popupSettings.setUserAgentString(settings.getUserAgentString());
+
+                                CookieManager cm = CookieManager.getInstance();
+                                cm.setAcceptCookie(true);
+                                cm.setAcceptThirdPartyCookies(popupWebView, true);
+
+                                Dialog dialog = new Dialog(MainActivity.this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+                                dialog.setContentView(popupWebView);
+                                dialog.show();
+
+                                popupWebView.setWebChromeClient(new WebChromeClient() {{
+                                    @Override
+                                    public void onCloseWindow(WebView window) {{
+                                        dialog.dismiss();
+                                        window.destroy();
+                                    }}
+                                }});
+
+                                popupWebView.setWebViewClient(new WebViewClient() {{
+                                    @Override
+                                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {{
+                                        String url = request.getUrl().toString();
+                                        if (url.contains("docs.google.com/spreadsheets") || url.contains("drive.google.com") || (!url.startsWith("http://") && !url.startsWith("https://"))) {{
+                                            try {{
+                                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                                            }} catch (Exception e) {{
+                                                Toast.makeText(MainActivity.this, "Tidak ada aplikasi untuk membuka tautan ini", Toast.LENGTH_SHORT).show();
+                                            }}
+                                            dialog.dismiss();
+                                            v.destroy();
+                                            return true;
+                                        }}
+                                        v.loadUrl(url);
+                                        return true;
+                                    }}
+                                }});
+
+                                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                                transport.setWebView(popupWebView);
+                                resultMsg.sendToTarget();
+                                return true;
+                            }}
+                        }});
+
+                        webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {{
+                            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+                            request.setMimeType(mimeType);
+                            request.addRequestHeader("cookie", CookieManager.getInstance().getCookie(url));
+                            request.addRequestHeader("User-Agent", userAgent);
+                            String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                            request.setTitle(fileName);
+                            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                            if (dm != null) {{
+                                dm.enqueue(request);
+                                Toast.makeText(this, "Mengunduh file ke folder Download...", Toast.LENGTH_SHORT).show();
+                            }}
+                        }});
+
+                        webView.loadUrl(TARGET_URL);
+
+                        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {{
+                            @Override
+                            public void handleOnBackPressed() {{
+                                if (webView.canGoBack()) {{
+                                    webView.goBack();
+                                }} else if (System.currentTimeMillis() - backPressedTime < 2000) {{
+                                    finish();
+                                }} else {{
+                                    backPressedTime = System.currentTimeMillis();
+                                    Toast.makeText(MainActivity.this, "Tekan kembali sekali lagi untuk keluar", Toast.LENGTH_SHORT).show();
+                                }}
+                            }}
+                        }});
+                    }}
+
+                    @Override
+                    protected void onDestroy() {{
+                        if (webView != null) {{
+                            webView.destroy();
+                        }}
+                        super.onDestroy();
+                    }}
+                }}
+                """,
+                "settings.gradle": """
+                pluginManagement {
+                    repositories {
+                        google()
+                        mavenCentral()
+                        gradlePluginPortal()
+                    }
+                }
+                dependencyResolutionManagement {
+                    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+                    repositories {
+                        google()
+                        mavenCentral()
+                    }
+                }
+                rootProject.name = "AlatBahanPraktek"
+                include ":app"
+                """,
+                "build.gradle": """
+                plugins {
+                    id "com.android.application" version "8.2.2" apply false
+                }
+                """,
+                "gradle.properties": """
+                android.useAndroidX=true
+                org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+                """,
+                "app/build.gradle": f"""
+                plugins {{
+                    id "com.android.application"
+                }}
+                android {{
+                    namespace "{app_id}"
+                    compileSdk 34
+                    defaultConfig {{
+                        applicationId "{app_id}"
+                        minSdk 23
+                        targetSdk 34
+                        versionCode 1
+                        versionName "1.0"
+                    }}
+                    buildTypes {{
+                        release {{
+                            minifyEnabled false
+                        }}
+                    }}
+                    compileOptions {{
+                        sourceCompatibility JavaVersion.VERSION_17
+                        targetCompatibility JavaVersion.VERSION_17
+                    }}
+                }}
+                configurations.all {{
+                    exclude group: "org.jetbrains.kotlin", module: "kotlin-stdlib-jdk7"
+                    exclude group: "org.jetbrains.kotlin", module: "kotlin-stdlib-jdk8"
+                }}
+                dependencies {{
+                    implementation "org.jetbrains.kotlin:kotlin-stdlib:1.8.22"
+                    implementation "androidx.appcompat:appcompat:1.6.1"
+                    implementation "androidx.activity:activity:1.8.2"
+                    implementation "androidx.annotation:annotation:1.7.1"
+                }}
+                """
+            }
+
+            for path, content in files.items():
+                p = pathlib.Path(path)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(textwrap.dedent(content).strip() + "\n", encoding="utf-8")
+        run: |
+          echo "Membuat proyek build..."
+          mkdir -p gradle/wrapper
+          curl -fL "https://raw.githubusercontent.com/gradle/gradle/v8.5.0/gradle/wrapper/gradle-wrapper.jar" -o gradle/wrapper/gradle-wrapper.jar
+          printf "distributionBase=GRADLE_USER_HOME\ndistributionPath=wrapper/dists\ndistributionUrl=https\\://services.gradle.org/distributions/gradle-8.5-bin.zip\nzipStoreBase=GRADLE_USER_HOME\nzipStorePath=wrapper/dists\n" > gradle/wrapper/gradle-wrapper.properties
+          curl -fL "https://raw.githubusercontent.com/gradle/gradle/v8.5.0/gradlew" -o gradlew
+          chmod +x gradlew
+          mkdir -p outputs
+
+          # === 1. BUILD APK PENGGUNA (ALAT & BAHAN) ===
+          rm -rf app
+          mkdir -p app/src/main/res/drawable-nodpi
+          cp /tmp/logo_work/logo_sekolah.png app/src/main/res/drawable-nodpi/logo_sekolah.png
+          APP_ID="id.sch.smkn1purwoasri.alatbahan" \
+          APP_NAME="Alat & Bahan" \
+          TARGET_URL="https://jamils80.github.io/alatbahanpraktek-smkn1pwa/" \
+          ACCENT_COLOR="#0D6EFD" \
+          python3 -c 'import os; exec(os.environ["PROJECT_SCRIPT"])'
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk outputs/Alat-Bahan-Praktek-SMKN1PWA.apk
+
+          # === 2. BUILD APK ADMIN ===
+          rm -rf app
+          mkdir -p app/src/main/res/drawable-nodpi
+          cp /tmp/logo_work/logo_sekolah.png app/src/main/res/drawable-nodpi/logo_sekolah.png
+          APP_ID="id.sch.smkn1purwoasri.alatbahan.admin" \
+          APP_NAME="Admin Alat & Bahan" \
+          TARGET_URL="https://jamils80.github.io/alatbahanpraktek-smkn1pwa/admin.html" \
+          ACCENT_COLOR="#198754" \
+          python3 -c 'import os; exec(os.environ["PROJECT_SCRIPT"])'
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk outputs/Admin-Alat-Bahan-Praktek-SMKN1PWA.apk
+
+      - name: Upload Kedua APK (User & Admin)
+        uses: actions/upload-artifact@v4
+        with:
+          name: APK-Alat-Bahan-Praktek-User-dan-Admin
+          path: outputs/*.apk
