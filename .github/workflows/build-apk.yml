@@ -61,7 +61,7 @@ jobs:
                     <!-- Kotak bingkai peralatan praktek -->
                     <path android:fillColor="#FFFFFF" android:fillAlpha="0.16" android:strokeColor="#FACC15" android:strokeWidth="3.5" android:pathData="M16,22 L92,22 Q98,22 98,28 L98,84 Q98,90 92,90 L16,90 Q10,90 10,84 L10,28 Q10,22 16,22 Z" />
                     <!-- Gagang kotak alat (toolbox handle) -->
-                    <path android:fillColor="none" android:strokeColor="#FACC15" android:strokeWidth="4" android:pathData="M38,22 L38,14 Q38,10 42,10 L66,10 Q70,10 70,14 L70,22" />
+                    <path android:fillColor="#00000000" android:strokeColor="#FACC15" android:strokeWidth="4" android:pathData="M38,22 L38,14 Q38,10 42,10 L66,10 Q70,10 70,14 L70,22" />
                     <!-- Aksen baut / gear kecil di sudut -->
                     <path android:fillColor="#FACC15" android:pathData="M86,32 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
                     <path android:fillColor="#FACC15" android:pathData="M22,32 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
